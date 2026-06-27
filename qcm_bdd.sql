@@ -1,465 +1,608 @@
--- ============================================================
--- Base de données : qcm_bdd  (version corrigée & améliorée)
--- Corrections :
---   - utf8 → utf8mb4 (support complet Unicode)
---   - Table `user`    : ajout rôle (admin/etudiant), created_at
---   - Table `access`  : FK correctes, réservé aux admins (CHECK)
---   - Table `tentatives` : FK vers user, datetime, score sur 100
---   - Table `historique_reponses` : détail par question par tentative
---   - Mot réservé `date` renommé `date_tentative`
---   - int(100) corrigé en int(11)
---   - Index utiles ajoutés
--- ============================================================
-
+-- ============================================
+-- Base de donnees : qcm
+-- Projet : Application de generation de QCM
+-- ============================================
+-- A importer directement dans phpMyAdmin
+-- (onglet "Importer" -> choisir ce fichier -> Executer)
+-- ============================================
+ 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
-CREATE DATABASE IF NOT EXISTS `qcm_bdd` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE `qcm_bdd`;
 START TRANSACTION;
 SET time_zone = "+00:00";
-SET NAMES utf8mb4;
-
--- ============================================================
--- Suppression des tables (ordre inverse des dépendances)
--- ============================================================
-DROP TABLE IF EXISTS `historique_reponses`;
-DROP TABLE IF EXISTS `tentatives`;
-DROP TABLE IF EXISTS `access`;
-DROP VIEW  IF EXISTS `v_qcm_correction`;
-DROP TABLE IF EXISTS `reponses`;
+ 
+-- creation de la base si elle n'existe pas
+CREATE DATABASE IF NOT EXISTS `qcm` DEFAULT CHARACTER SET utf8;
+USE `qcm`;
+ 
+-- --------------------------------------------------------
+-- Table `users`
+-- contient les comptes (utilisateur normal + admin)
+-- --------------------------------------------------------
+ 
+DROP TABLE IF EXISTS `users`;
+CREATE TABLE `users` (
+  `idu` INT(11) NOT NULL AUTO_INCREMENT,
+  `nom` VARCHAR(30) NOT NULL,
+  `prenom` VARCHAR(30) NOT NULL,
+  `mail` VARCHAR(100) NOT NULL,
+  `mdp` VARCHAR(255) NOT NULL,        -- mot de passe HASHE (password_hash en PHP)
+  `role` INT(1) DEFAULT '1',          -- 1 = utilisateur normal, 2 = admin
+  `bloque` TINYINT(1) DEFAULT '0',    -- 0 = compte actif, 1 = compte bloque par l'admin
+  `photo` VARCHAR(100) DEFAULT 'defaut.jpeg',
+  PRIMARY KEY (`idu`),
+  UNIQUE KEY `mail` (`mail`)          -- empeche deux comptes avec le meme email
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+ 
+-- on recree les 2 comptes du depart, mais avec mot de passe hashe
+-- elise / mdp = "elise"   -> hash genere avec password_hash("elise", PASSWORD_DEFAULT)
+-- fred  / mdp = "fred"    -> hash genere avec password_hash("fred", PASSWORD_DEFAULT)
+INSERT INTO `users` (`idu`, `nom`, `prenom`, `mail`, `mdp`, `role`, `bloque`, `photo`) VALUES
+(1, 'Leroy', 'Elise', 'elise@gmail.com', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 1, 0, 'images/Leroy.jpeg'),
+(2, 'Guez', 'Frederic', 'fred@gmail.com', '$2y$10$wH8/2ZQ8r93U6KZtKPMvT.WeRX9Bp4uZyTHwL.zlVXpoMqHmTOVnq', 2, 0, 'images/Guez.jpeg');
+ 
+-- --------------------------------------------------------
+-- Table `questions`
+-- --------------------------------------------------------
+ 
 DROP TABLE IF EXISTS `questions`;
-DROP TABLE IF EXISTS `categories`;
-DROP TABLE IF EXISTS `user`;
-
--- ============================================================
--- Table : user
--- Correction : utf8mb4, ajout role ENUM, created_at
--- ============================================================
-CREATE TABLE `user` (
-  `id_user`    INT(11)      NOT NULL AUTO_INCREMENT,
-  `nom`        VARCHAR(30)  NOT NULL,
-  `prenom`     VARCHAR(30)  NOT NULL,
-  `mail`       VARCHAR(255) NOT NULL,
-  `mdp`        VARCHAR(255) NOT NULL COMMENT 'Mot de passe hashé (bcrypt recommandé)',
-  `role`       ENUM('etudiant','admin') NOT NULL DEFAULT 'etudiant',
-  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id_user`),
-  UNIQUE KEY `uk_mail` (`mail`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ============================================================
--- Table : categories
--- ============================================================
-CREATE TABLE `categories` (
-  `id_categorie` INT(11)      NOT NULL AUTO_INCREMENT,
-  `nom`          VARCHAR(100) NOT NULL,
-  PRIMARY KEY (`id_categorie`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-INSERT INTO `categories` (`id_categorie`, `nom`) VALUES
-(1, 'Modélisation - Entité/Association'),
-(2, 'Modèle Relationnel'),
-(3, 'Normalisation'),
-(4, 'Algèbre Relationnelle'),
-(5, 'SQL - LDD et LMD'),
-(6, 'SQL - Requêtes SELECT'),
-(7, 'SQL - Fonctions et agrégats');
-
--- ============================================================
--- Table : questions
--- ============================================================
 CREATE TABLE `questions` (
-  `id_question`  INT(11)  NOT NULL AUTO_INCREMENT,
-  `id_categorie` INT(11)  NOT NULL,
-  `enonce`       TEXT     NOT NULL,
-  `difficulte`   ENUM('facile','moyen','difficile') NOT NULL DEFAULT 'moyen',
-  PRIMARY KEY (`id_question`),
-  KEY `fk_questions_categorie` (`id_categorie`),
-  CONSTRAINT `fk_questions_categorie`
-    FOREIGN KEY (`id_categorie`) REFERENCES `categories` (`id_categorie`)
-    ON UPDATE CASCADE ON DELETE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- (données inchangées — coller ici le bloc INSERT original)
-INSERT INTO `questions` (`id_question`, `id_categorie`, `enonce`, `difficulte`) VALUES
-(1, 1, 'Qui a formalisé le modèle Entité-Association (EA) en 1976 ?', 'facile'),
-(2, 1, 'Qu\'est-ce qu\'une entité dans le modèle EA ?', 'facile'),
-(3, 1, 'Qu\'est-ce qu\'un attribut multi-valué ?', 'moyen'),
-(4, 1, 'Que représente la cardinalité (0,N) dans un MCD ?', 'moyen'),
-(5, 1, 'Qu\'est-ce qu\'une association réflexive ?', 'moyen'),
-(6, 1, 'Qu\'est-ce qu\'une association n-aire ?', 'moyen'),
-(7, 1, 'Qu\'est-ce qu\'un identifiant (clé) dans le modèle EA ?', 'facile'),
-(8, 1, 'Un attribut composé est :', 'moyen'),
-(9, 1, 'La cardinalité (1,1) signifie que l\'entité :', 'moyen'),
-(10, 1, 'Dans le MCD, une association peut-elle avoir des attributs ?', 'facile'),
-(11, 2, 'Qui a proposé le modèle relationnel à la fin des années 1960 ?', 'facile'),
-(12, 2, 'Le "degré" d\'une relation correspond à :', 'moyen'),
-(13, 2, 'La "cardinalité" d\'une relation correspond à :', 'moyen'),
-(14, 2, 'Dans le modèle relationnel, un tuple correspond à :', 'facile'),
-(15, 2, 'Lors d\'une association (1,N)-(1,1) entre Personne et Voiture, comment se traduit-elle en modèle relationnel ?', 'difficile'),
-(16, 2, 'Pour une association (N,N), le modèle relationnel génère :', 'moyen'),
-(17, 2, 'Dans un schéma relationnel, le symbole # devant un attribut signifie :', 'facile'),
-(18, 2, 'Quelle est la différence entre un attribut et un champ ?', 'facile'),
-(19, 2, 'Une clé primaire composite est :', 'moyen'),
-(20, 2, 'Dans le modèle relationnel, "domaine" d\'un attribut désigne :', 'moyen'),
-(21, 3, 'Que signifie X → Y (dépendance fonctionnelle) ?', 'moyen'),
-(22, 3, 'Une relation est en 1NF si :', 'facile'),
-(23, 3, 'Une relation est en 2NF si :', 'moyen'),
-(24, 3, 'Une relation est en 3NF si :', 'moyen'),
-(25, 3, 'Voiture(n°veh, marque, type, puissance, couleur). Si type → marque et type → puissance, la relation est :', 'difficile'),
-(26, 3, 'Quel axiome d\'Armstrong permet de déduire : si X → Y et Y → Z, alors X → Z ?', 'difficile'),
-(27, 3, 'L\'axiome d\'augmentation stipule :', 'difficile'),
-(28, 3, 'Fournisseur(nom, article, adresse, prix) avec clé (nom, article) et nom → adresse. Pourquoi n\'est-ce pas en 2NF ?', 'difficile'),
-(29, 3, 'La couverture minimale d\'un ensemble de DF est :', 'difficile'),
-(30, 3, 'La décomposition en 3NF garantit :', 'moyen'),
-(31, 4, 'L\'opération de projection dans l\'algèbre relationnelle permet de :', 'facile'),
-(32, 4, 'L\'opération de restriction (sélection) permet de :', 'facile'),
-(33, 4, 'La jointure naturelle est :', 'moyen'),
-(34, 4, 'La thêta-jointure (θ-jointure) est :', 'moyen'),
-(35, 4, 'L\'union de deux relations R1 et R2 exige que :', 'moyen'),
-(36, 4, 'Le produit cartésien R1 × R2 produit une relation dont le schéma est :', 'moyen'),
-(37, 4, 'La notation σQ(R) désigne :', 'moyen'),
-(38, 4, 'La notation πA1,A2(R) désigne :', 'moyen'),
-(39, 4, 'L\'opération de division R1 ÷ R2 est possible si :', 'difficile'),
-(40, 4, 'L\'intersection de Avion1 et Avion2 retourne :', 'facile'),
-(41, 5, 'Que signifie LDD en SQL ?', 'facile'),
-(42, 5, 'Quelle commande SQL permet de créer une table ?', 'facile'),
-(43, 5, 'Quelle commande SQL permet de supprimer une table ?', 'facile'),
-(44, 5, 'Quelle commande SQL permet d\'ajouter une colonne à une table existante ?', 'moyen'),
-(45, 5, 'Quelle commande SQL permet d\'insérer des données dans une table ?', 'facile'),
-(46, 5, 'Quelle commande SQL permet de modifier des données existantes ?', 'facile'),
-(47, 5, 'Quelle commande SQL supprime des lignes dans une table ?', 'facile'),
-(48, 5, 'Comment déclarer une clé primaire dans un CREATE TABLE ?', 'moyen'),
-(49, 5, 'Comment déclarer une clé étrangère dans un CREATE TABLE ?', 'moyen'),
-(50, 5, 'Que fait la commande RENAME BUVEURS TO PERSONNES ?', 'facile'),
-(51, 6, 'Quelle clause SQL correspond à la RESTRICTION en algèbre relationnelle ?', 'moyen'),
-(52, 6, 'Quelle clause SQL correspond à la PROJECTION en algèbre relationnelle ?', 'moyen'),
-(53, 6, 'Que fait SELECT DISTINCT ?', 'facile'),
-(54, 6, 'Quelle est la syntaxe correcte pour tester si un attribut est NULL ?', 'moyen'),
-(55, 6, 'L\'opérateur LIKE avec le motif \'B%\' signifie :', 'facile'),
-(56, 6, 'L\'opérateur BETWEEN 40 AND 50 sélectionne :', 'facile'),
-(57, 6, 'L\'opérateur IN permet de :', 'facile'),
-(58, 6, 'Quelle clause trie les résultats dans une requête SQL ?', 'facile'),
-(59, 6, 'ORDER BY CRU ASC, NV DESC signifie :', 'moyen'),
-(60, 6, 'L\'opérateur EXISTS dans une sous-requête retourne vrai si :', 'moyen'),
-(61, 6, 'L\'opérateur ANY dans une comparaison signifie :', 'moyen'),
-(62, 6, 'L\'opérateur ALL dans une comparaison signifie :', 'moyen'),
-(63, 6, 'La commande UNION entre deux SELECT retourne :', 'moyen'),
-(64, 6, 'La commande INTERSECT entre deux SELECT retourne :', 'moyen'),
-(65, 6, 'Quelle est l\'ordre d\'évaluation des clauses SQL ?', 'difficile'),
-(66, 7, 'Quelle fonction SQL calcule la moyenne d\'une colonne ?', 'facile'),
-(67, 7, 'La clause GROUP BY sert à :', 'moyen'),
-(68, 7, 'La clause HAVING sert à :', 'moyen'),
-(69, 7, 'Quelle requête compte le nombre de lignes dans une table ABUS ?', 'facile'),
-(70, 7, 'Quelle est la différence entre WHERE et HAVING ?', 'difficile'),
-(71, 7, 'Que retourne MIN(DEGRE) ?', 'facile'),
-(72, 7, 'Que retourne SUM(QTE) ?', 'facile'),
-(73, 7, 'La requête : SELECT CRU, AVG(DEGRE) FROM VINS GROUP BY CRU retourne :', 'moyen'),
-(74, 7, 'Que fait HAVING COUNT(*) > 100 ?', 'moyen'),
-(75, 7, 'Dans la requête Q6 du cours : SELECT CRU, AVG(DEGRE), MIN(DEGRE) FROM VINS WHERE MILLESIME = 1994 GROUP BY CRU HAVING MIN(DEGRE) > 12, que fait la clause WHERE ?', 'difficile'),
-(76, 6, 'Quelle est la différence entre DELETE FROM DOC et DELETE FROM DOC WHERE NumDoc = 20 ?', 'moyen'),
-(77, 5, 'Que fait ALTER TABLE ABUS MODIFY (QTE NUMBER(8,2)) ?', 'moyen'),
-(78, 6, 'Dans la requête Q11, l\'opérateur > ANY signifie :', 'difficile'),
-(79, 6, 'UPDATE MED SET PRIX = PRIX*1.1 WHERE NomMed LIKE \'%Antibio%\' fait :', 'moyen'),
-(80, 5, 'Quel est le rôle du LMD (Langage de Manipulation de Données) ?', 'facile'),
-(81, 1, 'Dans le MCD de l\'exercice assurance, combien d\'entités sont modélisées ?', 'moyen'),
-(82, 2, 'Dans le modèle relationnel de l\'exercice assurance, la table Sinistre contient :', 'difficile'),
-(83, 4, 'L\'expression algébrique π(NumAvion, Type, Capacité)(σ[Capacite > 100](Avion)) signifie :', 'difficile'),
-(84, 6, 'Dans le schéma VINS/BUVEURS, que retourne : SELECT DISTINCT NOM FROM BUVEURS B, VINS V, ABUS WHERE B.NB = ABUS.NB AND ABUS.NV = V.NV AND CRU = \'BEAUJOLAIS\' AND MILLESIME IN (1997, 1998) ?', 'difficile'),
-(85, 3, 'R (UtilisateurID, Nom, Prénom, AdresseEmail, Login, Passwd, ServeurMail). La clé de cette relation est :', 'difficile'),
-(86, 4, 'Une jointure est équivalente à :', 'moyen'),
-(87, 5, 'Peut-on insérer uniquement certaines colonnes avec INSERT INTO ?', 'moyen'),
-(88, 6, 'Quelle solution parmi les 3 suivantes est correcte pour obtenir les noms des buveurs ayant bu du Chablis ?', 'difficile'),
-(89, 4, 'Avion1 - Avion2 retourne :', 'moyen'),
-(90, 2, 'Qu\'est-ce qu\'une vue (VIEW) en SQL ?', 'moyen'),
-(91, 5, 'Quel est le type SQL adapté pour stocker une chaîne de caractères de longueur variable ?', 'facile'),
-(92, 3, 'L\'axiome de réflexivité stipule :', 'difficile'),
-(93, 3, 'L\'axiome d\'union stipule :', 'difficile'),
-(94, 1, 'Dans un MCD, quelle cardinalité traduit une relation obligatoire d\'un côté ?', 'moyen'),
-(95, 6, 'Que se passe-t-il si on omet la clause WHERE dans un DELETE FROM DOC ?', 'moyen'),
-(96, 7, 'Peut-on utiliser une fonction d\'agrégat (COUNT, SUM...) directement dans une clause WHERE ?', 'difficile'),
-(97, 5, 'Que fait ALTER TABLE ABUS DROP (QTE) ?', 'moyen'),
-(98, 2, 'Qu\'est-ce que le MLD (Modèle Logique de Données) ?', 'moyen'),
-(99, 6, 'Dans SQL, NOT IN fonctionne comme :', 'moyen'),
-(100, 5, 'SQL3 (par rapport à SQL1/SQL2) apporte :', 'difficile');
-
--- ============================================================
--- Table : reponses
--- ============================================================
+  `idq` INT(3) NOT NULL AUTO_INCREMENT,
+  `libelleQ` VARCHAR(255) NOT NULL,
+  `niveau` INT(11) NOT NULL,
+  PRIMARY KEY (`idq`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+ 
+INSERT INTO `questions` (`idq`, `libelleQ`, `niveau`) VALUES
+(1, 'Vas-tu avoir la moyenne ?', 1),
+(2, 'Qu est-ce qu une variable locale ?', 0),
+(3, 'De quelle couleur est la couleur bleue ?', 0),
+(4, 'Combien font 1+1 ?', 1),
+(5, 'Completez la phrase : Je suis un _____', 0),
+(6, 'Quel animal miaule ?', 1),
+(7, 'Qui est la personne derriere le jeu Death Stranding ?', 0),
+(8, 'De quel oeuvre provient la phrase Tout ce qui est or ne brille pas, tout ceux qui errent ne sont pas perdus ?', 1),
+(9, 'Qui est le pere de Luffy du manga One Piece ?', 0),
+(10, 'Quelle equipe a remportee la saison 2019 de l Overwatch League ?', 1),
+(11, 'Quel personnage de Overwatch etait initialement un joueur Esport pro ?', 0),
+(12, 'Quel personnage de One Piece se bat avec trois sabres ?', 0),
+(13, 'Quel est le dernier jeu des createurs de la saga des Souls ?', 1),
+(14, 'Quel personnage est present sur le logo de l Overwatch League ?', 0),
+(15, 'Quel est le dernier film de Makoto Shinkai ?', 1),
+(16, 'Quel est le nom du magicien gris dans le Seigneur des anneaux ?', 1),
+(17, 'Quel ingredient compose principalement une omelette ?', 0),
+(18, 'Quel alcool peut on mettre dans une fondue savoyarde ?', 0),
+(19, 'Comment se nomme le personnage principal du manga Death Note ?', 1),
+(20, 'Comment se nomme le personnage principal du jeu Kingdom Hearts', 0),
+(21, 'Qui est l auteur du Seigneur des anneaux ?', 0),
+(22, 'Qui vit dans un ananas dans la mer ?', 0),
+(23, 'Quelle maison n existe pas dans le jeu Fire Emblem Three Houses ?', 1),
+(24, 'Qui est la representante de la maison des Aigles de Jais dans le jeu Fire Emblem Three Houses ?', 0),
+(25, 'Qui est le meilleur ami de Bob l eponge ?', 1),
+(26, 'Lequel de ces jeux videos a obtenu la meilleur note des critiques ?', 0),
+(27, 'Lequel de ces jeux videos animaliers n existe pas ?', 0),
+(28, 'Lequel de ces jeux videos de simulation n existe pas ?', 0),
+(29, 'Qui est le personnage principal du manga Dr Stone ?', 0),
+(30, 'Lequel de ces joueurs ne fait pas parti de l equipe française d Overwatch ?', 0),
+(31, 'Lequel de ces jeux n est pas du style dit RogueLike ?', 0),
+(32, 'Combien de tomes compte la serie de livres Harry Potter ?', 0),
+(33, 'Laquelle de ces consoles a ete le moins vendue ?', 0),
+(34, 'Quand faut il mettre les pates dans l eau ?', 0),
+(35, 'Quel est le meilleur ami de l homme ?', 0),
+(36, 'Combient font 7x8 ?', 0),
+(37, 'Avec quelle serie le jeu Bloons a t il collabore ?', 0),
+(38, 'Quel fruit possede une variete nommee Pink Lady ?', 0),
+(39, 'Quel departement porte le numero 43 ?', 0),
+(40, 'Quelle est la reponse a la vie ?', 0),
+(41, 'Quel est le resultat de l algorithme de tri rapide (QuickSort) sur le tableau [3, 1, 4, 2] ?', 1),
+(42, 'Quel est l algorithme de recherche le plus efficace dans une liste triee ?', 1),
+(43, 'Quel est le principe de la recursivite ?', 1),
+(44, 'Quel est l algorithme utilise pour trouver le plus court chemin dans un graphe pondere ?', 1),
+(45, 'Quel est le temps d execution moyen de l algorithme de tri fusion (MergeSort) ?', 1),
+(46, 'Quel est l algorithme qui permet de compresser des donnees sans perte ?', 1),
+(47, 'Quel est l algorithme utilise pour generer des nombres pseudo-aleatoires ?', 1),
+(48, 'Quel est l algorithme de tri le plus simple mais le moins efficace ?', 1),
+(49, 'Quel est l algorithme utilise pour resoudre le probleme du voyageur de commerce (TSP) ?', 1),
+(50, 'Quel est l algorithme qui permet de trouver le plus grand diviseur commun (PGCD) de deux nombres ?', 1),
+(51, 'Quel protocole est utilise pour envoyer des e-mails ?', 1),
+(52, 'Quel est le role du protocole DNS ?', 1),
+(53, 'Quel est le protocole utilise pour transferer des fichiers sur un reseau ?', 1),
+(54, 'Quel est le role d un routeur dans un reseau ?', 1),
+(55, 'Quel est le protocole utilise pour attribuer automatiquement des adresses IP ?', 1),
+(56, 'Quel est le role d un pare-feu (firewall) ?', 1),
+(57, 'Quel est le protocole utilise pour securiser les communications sur Internet ?', 1),
+(58, 'Quel est le role d un commutateur (switch) dans un reseau ?', 1),
+(59, 'Quel est le protocole utilise pour connecter des peripheriques en serie ?', 1),
+(60, 'Quel est le role d un point d acces (AP) dans un reseau Wi-Fi ?', 1),
+(61, 'Quel langage est utilise pour interroger une base de donnees relationnelle ?', 1),
+(62, 'Quel est le role d une cle primaire dans une table ?', 1),
+(63, 'Quel est le role d une cle etrangere dans une base de donnees ?', 1),
+(64, 'Quel est le principe de la normalisation des bases de donnees ?', 1),
+(65, 'Quel est le type de jointure qui retourne toutes les lignes de la table de gauche ?', 1),
+(66, 'Quel est le role d un index dans une base de donnees ?', 1),
+(67, 'Quel est le langage utilise pour definir le schema d une base de donnees ?', 1),
+(68, 'Quel est le role d une vue dans une base de donnees ?', 1),
+(69, 'Quel est le type de base de donnees qui stocke les donnees sous forme de documents JSON ?', 1),
+(70, 'Quel est le role d une transaction dans une base de donnees ?', 1),
+(71, 'Quel est le role d un antivirus ?', 1),
+(72, 'Quel est le protocole utilise pour securiser les communications web ?', 1),
+(73, 'Quel est le role d un certificat SSL/TLS ?', 1),
+(74, 'Quel est le type d attaque qui consiste a envoyer des requetes en masse pour saturer un serveur ?', 1),
+(75, 'Quel est le role d un VPN ?', 1),
+(76, 'Quel est le type de chiffrement qui utilise une seule cle pour chiffrer et dechiffrer ?', 1),
+(77, 'Quel est le role d un pare-feu applicatif (WAF) ?', 1),
+(78, 'Quel est le type d attaque qui exploite une faille dans un logiciel pour executer du code malveillant ?', 1),
+(79, 'Quel est le role d un gestionnaire de mots de passe ?', 1),
+(80, 'Quel est le type de chiffrement utilise par le protocole HTTPS ?', 1),
+(81, 'Quel est le role d une carte mere dans un ordinateur ?', 1),
+(82, 'Quel est le composant qui stocke les donnees de maniere permanente dans un ordinateur ?', 1),
+(83, 'Quel est le role du processeur (CPU) ?', 1),
+(84, 'Quel est le composant qui permet de connecter plusieurs peripheriques en reseau ?', 1),
+(85, 'Quel est le role de la RAM dans un ordinateur ?', 1),
+(86, 'Quel est le composant qui permet de connecter un ordinateur a un reseau filaire ?', 1),
+(87, 'Quel est le role d une carte graphique (GPU) ?', 1),
+(88, 'Quel est le composant qui permet de stocker temporairement les donnees en cours de traitement ?', 1),
+(89, 'Quel est le role d un disque dur (HDD) ?', 1),
+(90, 'Quel est le composant qui permet de connecter un ordinateur a un reseau sans fil ?', 1),
+(91, 'Quel langage est utilise pour structurer une page web ?', 1),
+(92, 'Quel langage est utilise pour styliser une page web ?', 1),
+(93, 'Quel langage est utilise pour ajouter de l interactivite a une page web ?', 1),
+(94, 'Quel est le role d un framework comme React ou Angular ?', 1),
+(95, 'Quel est le protocole utilise pour transferer des pages web ?', 1),
+(96, 'Quel est le role d un serveur web ?', 1),
+(97, 'Quel est le langage utilise pour interagir avec une base de donnees dans une application web ?', 1),
+(98, 'Quel est le role d une API dans le developpement web ?', 1),
+(99, 'Quel est le langage utilise pour creer des pages web dynamiques cote serveur ?', 1),
+(100, 'Quel est le role d un CMS comme WordPress ?', 1);
+ 
+-- --------------------------------------------------------
+-- Table `reponses`
+-- 4 reponses par question, une seule a verite=1
+-- --------------------------------------------------------
+ 
+DROP TABLE IF EXISTS `reponses`;
 CREATE TABLE `reponses` (
-  `id_reponse`  INT(11)     NOT NULL AUTO_INCREMENT,
-  `id_question` INT(11)     NOT NULL,
-  `texte`       TEXT        NOT NULL,
-  `est_correcte` TINYINT(1) NOT NULL DEFAULT 0,
-  PRIMARY KEY (`id_reponse`),
-  KEY `fk_reponses_question` (`id_question`),
-  CONSTRAINT `fk_reponses_question`
-    FOREIGN KEY (`id_question`) REFERENCES `questions` (`id_question`)
-    ON UPDATE CASCADE ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- (données inchangées — coller ici le bloc INSERT original des réponses)
-INSERT INTO `reponses` (`id_reponse`, `id_question`, `texte`, `est_correcte`) VALUES
-(1, 1, 'E.F. Codd', 0),(2, 1, 'P. Chen', 1),(3, 1, 'Edgar Dijkstra', 0),(4, 1, 'James Martin', 0),
-(5, 2, 'Une colonne d\'une table', 0),(6, 2, 'Un objet du monde réel identifiable que l\'on souhaite représenter', 1),(7, 2, 'Une contrainte d\'intégrité', 0),(8, 2, 'Une opération algébrique', 0),
-(9, 3, 'Un attribut qui n\'a aucune valeur', 0),(10, 3, 'Un attribut composé de plusieurs sous-attributs', 0),(11, 3, 'Un attribut pouvant avoir plus d\'une valeur', 1),(12, 3, 'Un attribut clé primaire', 0),
-(13, 4, 'L\'entité participe au moins une fois et au plus N fois', 0),(14, 4, 'L\'entité peut ne pas participer ou participer N fois', 1),(15, 4, 'L\'entité participe exactement N fois', 0),(16, 4, 'L\'entité ne participe jamais', 0),
-(17, 5, 'Une association entre deux entités différentes', 0),(18, 5, 'Une association qui lie une entité avec elle-même', 1),(19, 5, 'Une association sans attributs', 0),(20, 5, 'Une association de cardinalité (1,1)', 0),
-(21, 6, 'Une association reliant exactement 2 entités', 0),(22, 6, 'Une association reliant plus de deux entités', 1),(23, 6, 'Une association sans cardinalité', 0),(24, 6, 'Une association réflexive', 0),
-(25, 7, 'Un attribut qui décrit une propriété de l\'entité', 0),(26, 7, 'Un attribut ou ensemble d\'attributs permettant d\'identifier une entité de façon unique', 1),(27, 7, 'Un attribut facultatif', 0),(28, 7, 'Un attribut qui peut prendre plusieurs valeurs', 0),
-(29, 8, 'Un attribut ne pouvant prendre qu\'une seule valeur', 0),(30, 8, 'Un attribut constitué d\'un groupe d\'attributs', 1),(31, 8, 'Un attribut clé', 0),(32, 8, 'Un attribut multi-valué', 0),
-(33, 9, 'Peut ne pas participer à l\'association', 0),(34, 9, 'Participe exactement une fois à l\'association', 1),(35, 9, 'Participe au moins deux fois', 0),(36, 9, 'N\'a pas de contrainte de participation', 0),
-(37, 10, 'Non, jamais', 0),(38, 10, 'Oui, toujours', 0),(39, 10, 'Oui, une association peut avoir des attributs (propriétés)', 1),(40, 10, 'Seulement si la cardinalité est (1,N)', 0),
-(41, 11, 'P. Chen', 0),(42, 11, 'Edgar Frank Codd (IBM)', 1),(43, 11, 'Donald Knuth', 0),(44, 11, 'Alan Turing', 0),
-(45, 12, 'Le nombre de tuples', 0),(46, 12, 'Le nombre d\'attributs', 1),(47, 12, 'Le nombre de clés étrangères', 0),(48, 12, 'Le nombre de tables', 0),
-(49, 13, 'Le nombre d\'attributs', 0),(50, 13, 'Le nombre de tuples (lignes)', 1),(51, 13, 'Le nombre de clés primaires', 0),(52, 13, 'Le nombre de jointures possibles', 0),
-(53, 14, 'Une colonne de la table', 0),(54, 14, 'Une ligne (n-uplet) de la table', 1),(55, 14, 'Une clé étrangère', 0),(56, 14, 'Une contrainte d\'intégrité', 0),
-(57, 15, 'La clé de Personne migre dans Voiture', 0),(58, 15, 'La clé de Voiture migre dans Personne', 0),(59, 15, 'La clé de la table "côté 1" (Personne) migre dans la table "côté N" (Voiture)', 1),(60, 15, 'Une table intermédiaire est créée', 0),
-(61, 16, 'Une seule table avec toutes les colonnes', 0),(62, 16, 'Deux tables uniquement', 0),(63, 16, 'Une table intermédiaire contenant les clés étrangères des deux entités', 1),(64, 16, 'Aucune table supplémentaire', 0),
-(65, 17, 'Clé primaire', 0),(66, 17, 'Clé étrangère', 1),(67, 17, 'Attribut facultatif', 0),(68, 17, 'Attribut multi-valué', 0),
-(69, 18, 'Un attribut est conceptuel (MCD), un champ est physique (table SQL)', 1),(70, 18, 'Un champ est conceptuel, un attribut est physique', 0),(71, 18, 'Ils sont toujours identiques', 0),(72, 18, 'Un attribut ne peut pas être clé, un champ si', 0),
-(73, 19, 'Une clé constituée d\'un seul attribut', 0),(74, 19, 'Une clé constituée de plusieurs attributs', 1),(75, 19, 'Une clé étrangère', 0),(76, 19, 'Une clé sans contrainte d\'unicité', 0),
-(77, 20, 'Le nom de la table', 0),(78, 20, 'L\'ensemble des valeurs possibles que peut prendre l\'attribut', 1),(79, 20, 'Le nombre de lignes de la table', 0),(80, 20, 'La liste des clés étrangères', 0),
-(81, 21, 'Y détermine X de façon unique', 0),(82, 21, 'À partir de toute valeur de X, on peut déterminer une valeur unique de Y', 1),(83, 21, 'X et Y sont indépendants', 0),(84, 21, 'X et Y sont identiques', 0),
-(85, 22, 'Tout attribut contient une valeur atomique (unique)', 1),(86, 22, 'Aucune dépendance partielle n\'existe', 0),(87, 22, 'Il n\'y a pas de dépendance transitive', 0),(88, 22, 'La clé est simple', 0),
-(89, 23, 'Elle est en 1NF et sans dépendance transitive', 0),(90, 23, 'Elle est en 1NF et aucune partie de la clé ne détermine un attribut non-clé', 1),(91, 23, 'Tous les attributs sont atomiques', 0),(92, 23, 'Elle n\'a qu\'un seul attribut clé', 0),
-(93, 24, 'Elle est en 1NF uniquement', 0),(94, 24, 'Elle est en 2NF et il n\'existe pas de dépendances entre attributs non-clés', 1),(95, 24, 'Tous les attributs dépendent partiellement de la clé', 0),(96, 24, 'Elle est en 2NF et possède une clé composite', 0),
-(97, 25, 'En 3NF', 0),(98, 25, 'Pas en 3NF car des attributs non-clés dépendent d\'un autre attribut non-clé', 1),(99, 25, 'Pas en 1NF', 0),(100, 25, 'Pas en 2NF', 0),
-(101, 26, 'Augmentation', 0),(102, 26, 'Réflexivité', 0),(103, 26, 'Transitivité', 1),(104, 26, 'Union', 0),
-(105, 27, 'Si X → Y et Y → Z, alors X → Z', 0),(106, 27, 'Si X → Y, alors XZ → Y', 1),(107, 27, 'Si X contient Y, alors X → Y', 0),(108, 27, 'Si X → Y et X → Z, alors X → YZ', 0),
-(109, 28, 'Parce que l\'adresse ne dépend pas de la clé', 0),(110, 28, 'Parce qu\'une partie de la clé (nom) détermine un attribut non-clé (adresse)', 1),(111, 28, 'Parce qu\'il y a une dépendance transitive', 0),(112, 28, 'Parce que les valeurs ne sont pas atomiques', 0),
-(113, 29, 'L\'ensemble de toutes les DF possibles', 0),(114, 29, 'Un ensemble de DF dont aucune n\'est déduite par les axiomes d\'Armstrong à partir des autres', 1),(115, 29, 'L\'ensemble des DF non transitives uniquement', 0),(116, 29, 'L\'ensemble des DF impliquant la clé primaire', 0),
-(117, 30, 'La perte des dépendances fonctionnelles', 0),(118, 30, 'L\'absence totale de redondances', 0),(119, 30, 'Pas de perte de dépendances et pas de perte d\'informations', 1),(120, 30, 'Une seule table résultante', 0),
-(121, 31, 'Sélectionner des lignes selon un critère', 0),(122, 31, 'Sélectionner un sous-ensemble de colonnes et supprimer les doublons', 1),(123, 31, 'Fusionner deux tables', 0),(124, 31, 'Calculer un produit cartésien', 0),
-(125, 32, 'Sélectionner des colonnes', 0),(126, 32, 'Obtenir les tuples d\'une relation satisfaisant un critère Q', 1),(127, 32, 'Combiner deux relations', 0),(128, 32, 'Supprimer des doublons', 0),
-(129, 33, 'Un produit cartésien sans condition', 0),(130, 33, 'Une jointure sur des attributs de même nom et de même valeur', 1),(131, 33, 'Une jointure avec une condition de comparaison quelconque', 0),(132, 33, 'Une division de deux relations', 0),
-(133, 34, 'Un produit cartésien suivi d\'une restriction sur un critère de comparaison d\'attributs', 1),(134, 34, 'Une jointure sur des attributs de même nom uniquement', 0),(135, 34, 'Une jointure sans condition', 0),(136, 34, 'Une union de deux relations', 0),
-(137, 35, 'R1 et R2 aient des schémas compatibles (même nombre et type d\'attributs)', 1),(138, 35, 'R1 et R2 aient le même nombre de tuples', 0),(139, 35, 'R1 et R2 aient une clé commune', 0),(140, 35, 'R1 soit incluse dans R2', 0),
-(141, 36, 'Le schéma de R1 uniquement', 0),(142, 36, 'La concaténation des schémas de R1 et R2', 1),(143, 36, 'L\'intersection des schémas de R1 et R2', 0),(144, 36, 'Un schéma vide', 0),
-(145, 37, 'La projection de R sur l\'attribut Q', 0),(146, 37, 'La restriction de la relation R selon la condition Q', 1),(147, 37, 'La jointure de R avec lui-même', 0),(148, 37, 'Le produit cartésien de R', 0),
-(149, 38, 'La restriction de R sur les attributs A1 et A2', 0),(150, 38, 'La projection de R sur les attributs A1 et A2', 1),(151, 38, 'La jointure de R avec A1 et A2', 0),(152, 38, 'L\'union de R avec A1 et A2', 0),
-(153, 39, 'R1 et R2 aient le même schéma', 0),(154, 39, 'Le schéma de R2 soit inclus dans celui de R1', 1),(155, 39, 'R1 soit incluse dans R2', 0),(156, 39, 'R1 et R2 aient une clé commune', 0),
-(157, 40, 'Tous les tuples présents dans Avion1 ou Avion2', 0),(158, 40, 'Les tuples présents à la fois dans Avion1 et Avion2', 1),(159, 40, 'Les tuples présents dans Avion1 mais pas dans Avion2', 0),(160, 40, 'Le produit cartésien de Avion1 et Avion2', 0),
-(161, 41, 'Langage de Définition de Données', 1),(162, 41, 'Langage de Destruction de Données', 0),(163, 41, 'Langage de Description de Domaines', 0),(164, 41, 'Langage de Distribution de Données', 0),
-(165, 42, 'ALTER TABLE', 0),(166, 42, 'CREATE TABLE', 1),(167, 42, 'INSERT TABLE', 0),(168, 42, 'MAKE TABLE', 0),
-(169, 43, 'DELETE TABLE', 0),(170, 43, 'REMOVE TABLE', 0),(171, 43, 'DROP TABLE', 1),(172, 43, 'TRUNCATE TABLE', 0),
-(173, 44, 'CREATE TABLE ... ADD COLUMN', 0),(174, 44, 'ALTER TABLE ... ADD', 1),(175, 44, 'INSERT COLUMN INTO', 0),(176, 44, 'MODIFY TABLE ... ADD', 0),
-(177, 45, 'INSERT INTO', 1),(178, 45, 'ADD INTO', 0),(179, 45, 'PUSH INTO', 0),(180, 45, 'SET INTO', 0),
-(181, 46, 'MODIFY', 0),(182, 46, 'CHANGE', 0),(183, 46, 'UPDATE ... SET ...', 1),(184, 46, 'EDIT', 0),
-(185, 47, 'REMOVE FROM', 0),(186, 47, 'DROP FROM', 0),(187, 47, 'DELETE FROM', 1),(188, 47, 'ERASE FROM', 0),
-(189, 48, 'KEY PRIMARY (colonne)', 0),(190, 48, 'PRIMARY KEY (colonne)', 1),(191, 48, 'CONSTRAINT PRIMARY (colonne)', 0),(192, 48, 'UNIQUE KEY (colonne)', 0),
-(193, 49, 'FOREIGN KEY (col) REFERENCES table(col)', 1),(194, 49, 'EXTERNAL KEY (col) FROM table', 0),(195, 49, 'REFERENCES KEY (col) TO table', 0),(196, 49, 'LINK KEY (col) table(col)', 0),
-(197, 50, 'Copie la table BUVEURS dans PERSONNES', 0),(198, 50, 'Renomme la table BUVEURS en PERSONNES', 1),(199, 50, 'Supprime la table BUVEURS', 0),(200, 50, 'Fusionne BUVEURS et PERSONNES', 0),
-(201, 51, 'SELECT', 0),(202, 51, 'FROM', 0),(203, 51, 'WHERE', 1),(204, 51, 'GROUP BY', 0),
-(205, 52, 'FROM', 0),(206, 52, 'WHERE', 0),(207, 52, 'SELECT', 1),(208, 52, 'ORDER BY', 0),
-(209, 53, 'Sélectionne une colonne distincte des autres', 0),(210, 53, 'Élimine les doublons du résultat', 1),(211, 53, 'Trie les résultats par ordre croissant', 0),(212, 53, 'Filtre les valeurs NULL', 0),
-(213, 54, 'WHERE attribut = NULL', 0),(214, 54, 'WHERE attribut IS NULL', 1),(215, 54, 'WHERE attribut == NULL', 0),(216, 54, 'WHERE attribut EQUALS NULL', 0),
-(217, 55, 'Les valeurs contenant B suivi d\'exactement un caractère', 0),(218, 55, 'Les valeurs commençant par B suivies de n\'importe quels caractères', 1),(219, 55, 'Les valeurs se terminant par B', 0),(220, 55, 'Les valeurs égales à B', 0),
-(221, 56, 'Les valeurs strictement supérieures à 40 et inférieures à 50', 0),(222, 56, 'Les valeurs comprises entre 40 et 50 inclus', 1),(223, 56, 'Les valeurs égales à 40 ou 50 uniquement', 0),(224, 56, 'Les valeurs supérieures à 40', 0),
-(225, 57, 'Vérifier si une valeur appartient à une liste', 1),(226, 57, 'Vérifier si une valeur est NULL', 0),(227, 57, 'Réaliser une jointure', 0),(228, 57, 'Trier des résultats', 0),
-(229, 58, 'GROUP BY', 0),(230, 58, 'SORT BY', 0),(231, 58, 'ORDER BY', 1),(232, 58, 'HAVING', 0),
-(233, 59, 'Tri par CRU décroissant puis NV croissant', 0),(234, 59, 'Tri par CRU croissant puis NV décroissant', 1),(235, 59, 'Tri par NV uniquement', 0),(236, 59, 'Tri aléatoire', 0),
-(237, 60, 'La sous-requête retourne exactement une ligne', 0),(238, 60, 'La sous-requête retourne au moins une ligne', 1),(239, 60, 'La sous-requête retourne aucune ligne', 0),(240, 60, 'La sous-requête retourne toutes les lignes', 0),
-(241, 61, 'La condition doit être vraie pour TOUTES les valeurs retournées', 0),(242, 61, 'La condition doit être vraie pour AU MOINS UNE valeur retournée', 1),(243, 61, 'La condition doit être vraie pour aucune valeur', 0),(244, 61, 'Identique à ALL', 0),
-(245, 62, 'La condition doit être vraie pour au moins une valeur', 0),(246, 62, 'La condition doit être vraie pour toutes les valeurs retournées', 1),(247, 62, 'La condition porte sur la valeur nulle', 0),(248, 62, 'Identique à SOME', 0),
-(249, 63, 'L\'intersection des deux résultats', 0),(250, 63, 'La différence des deux résultats', 0),(251, 63, 'Tous les tuples des deux résultats sans doublons', 1),(252, 63, 'Le produit cartésien des deux résultats', 0),
-(253, 64, 'Tous les tuples de la première requête uniquement', 0),(254, 64, 'Les tuples communs aux deux requêtes', 1),(255, 64, 'Tous les tuples des deux requêtes', 0),(256, 64, 'Les tuples de la première absents de la seconde', 0),
-(257, 65, 'SELECT → FROM → WHERE → GROUP BY → HAVING → ORDER BY', 0),(258, 65, 'FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY', 1),(259, 65, 'WHERE → FROM → SELECT → GROUP BY → HAVING → ORDER BY', 0),(260, 65, 'FROM → SELECT → WHERE → GROUP BY → HAVING → ORDER BY', 0),
-(261, 66, 'SUM()', 0),(262, 66, 'AVG()', 1),(263, 66, 'MEAN()', 0),(264, 66, 'MED()', 0),
-(265, 67, 'Trier les résultats', 0),(266, 67, 'Regrouper les tuples selon les valeurs d\'un ou plusieurs attributs', 1),(267, 67, 'Filtrer les résultats avant agrégation', 0),(268, 67, 'Supprimer les doublons', 0),
-(269, 68, 'Filtrer les lignes avant GROUP BY', 0),(270, 68, 'Filtrer les groupes après GROUP BY', 1),(271, 68, 'Remplacer la clause WHERE', 0),(272, 68, 'Trier les groupes', 0),
-(273, 69, 'SELECT SUM(*) FROM ABUS', 0),(274, 69, 'SELECT COUNT(*) FROM ABUS', 1),(275, 69, 'SELECT NUMBER(*) FROM ABUS', 0),(276, 69, 'SELECT TOTAL(*) FROM ABUS', 0),
-(277, 70, 'Aucune différence, ils sont interchangeables', 0),(278, 70, 'WHERE filtre les lignes avant l\'agrégation, HAVING filtre les groupes après', 1),(279, 70, 'HAVING filtre avant l\'agrégation, WHERE filtre après', 0),(280, 70, 'WHERE s\'utilise uniquement avec GROUP BY', 0),
-(281, 71, 'La valeur maximale de la colonne DEGRE', 0),(282, 71, 'La valeur minimale de la colonne DEGRE', 1),(283, 71, 'La somme des valeurs de DEGRE', 0),(284, 71, 'La moyenne des valeurs de DEGRE', 0),
-(285, 72, 'Le nombre de lignes ayant une valeur QTE', 0),(286, 72, 'La valeur maximale de QTE', 0),(287, 72, 'La somme de toutes les valeurs de QTE', 1),(288, 72, 'La moyenne de QTE', 0),
-(289, 73, 'Le degré moyen de tous les vins confondus', 0),(290, 73, 'Le degré moyen pour chaque cru', 1),(291, 73, 'Le nombre de vins par cru', 0),(292, 73, 'La liste de tous les degrés', 0),
-(293, 74, 'Filtre les lignes ayant plus de 100 caractères', 0),(294, 74, 'Conserve uniquement les groupes contenant plus de 100 enregistrements', 1),(295, 74, 'Limite le résultat à 100 lignes', 0),(296, 74, 'Compte les lignes supérieures à 100', 0),
-(297, 75, 'Filtre les groupes après agrégation', 0),(298, 75, 'Restreint les lignes analysées aux vins de millésime 1994 avant le GROUP BY', 1),(299, 75, 'Remplace la clause HAVING', 0),(300, 75, 'Sélectionne les colonnes à afficher', 0),
-(301, 76, 'Aucune différence', 0),(302, 76, 'La première supprime tous les docteurs, la seconde supprime uniquement le docteur numéro 20', 1),(303, 76, 'La première supprime la table, la seconde supprime une colonne', 0),(304, 76, 'La seconde est invalide sans GROUP BY', 0),
-(305, 77, 'Ajoute une nouvelle colonne QTE', 0),(306, 77, 'Modifie le type de la colonne QTE dans la table ABUS', 1),(307, 77, 'Supprime la colonne QTE', 0),(308, 77, 'Renomme la colonne QTE', 0),
-(309, 78, 'La quantité est supérieure à la quantité maximale des buveurs de Tokyo', 0),(310, 78, 'La quantité est supérieure à au moins une des quantités des buveurs de Tokyo', 1),(311, 78, 'La quantité est inférieure à toutes les quantités de Tokyo', 0),(312, 78, 'La quantité est égale à une quantité de Tokyo', 0),
-(313, 79, 'Supprime tous les médicaments contenant Antibio', 0),(314, 79, 'Augmente de 10% le prix des médicaments dont le nom contient \'Antibio\'', 1),(315, 79, 'Sélectionne les médicaments Antibio', 0),(316, 79, 'Insère un médicament Antibio', 0),
-(317, 80, 'Créer et modifier la structure des tables', 0),(318, 80, 'Permettre les opérations SELECT, INSERT, UPDATE, DELETE sur les données', 1),(319, 80, 'Gérer les droits d\'accès', 0),(320, 80, 'Définir les vues', 0),
-(321, 81, '4', 0),(322, 81, '5', 0),(323, 81, '6', 1),(324, 81, '7', 0),
-(325, 82, 'N°SS, N°SS-Tiers, date, lieu', 1),(326, 82, 'N°SS, N°Contrat, date, lieu', 0),(327, 82, 'N°SS-Tiers, date, compagnie', 0),(328, 82, 'N°Contrat, date, N°SS-Agent', 0),
-(329, 83, 'Tous les avions de capacité inférieure à 100', 0),(330, 83, 'Les numéros, types et capacités des avions de capacité supérieure à 100', 1),(331, 83, 'La somme des capacités des avions', 0),(332, 83, 'Le produit cartésien de Avion avec lui-même', 0),
-(333, 84, 'Tous les vins Beaujolais', 0),(334, 84, 'Les noms des buveurs ayant bu des Beaujolais de 1997 ou 1998', 1),(335, 84, 'Le nombre de buveurs de Beaujolais', 0),(336, 84, 'Les vins bus par des buveurs en 1997', 0),
-(337, 85, 'UtilisateurID', 0),(338, 85, 'AdresseEmail', 1),(339, 85, '(Login, Passwd)', 0),(340, 85, '(UtilisateurID, ServeurMail)', 0),
-(341, 86, 'Une projection suivie d\'une union', 0),(342, 86, 'Un produit cartésien suivi d\'une restriction sur un critère', 1),(343, 86, 'Une division de deux relations', 0),(344, 86, 'Une union suivie d\'une intersection', 0),
-(345, 87, 'Non, toutes les colonnes doivent être renseignées', 0),(346, 87, 'Oui, en spécifiant les noms de colonnes entre parenthèses après le nom de la table', 1),(347, 87, 'Oui, mais seulement pour les colonnes avec des valeurs par défaut', 0),(348, 87, 'Non, INSERT n\'accepte pas de liste de colonnes', 0),
-(349, 88, 'Uniquement la jointure directe (Solution 1)', 0),(350, 88, 'Uniquement la sous-requête avec IN (Solution 2)', 0),(351, 88, 'Uniquement les sous-requêtes imbriquées (Solution 3)', 0),(352, 88, 'Les trois solutions (jointure, IN, sous-requêtes imbriquées) sont correctes', 1),
-(353, 89, 'Les tuples présents dans Avion2 mais pas dans Avion1', 0),(354, 89, 'Les tuples présents dans Avion1 mais pas dans Avion2', 1),(355, 89, 'L\'union des deux tables', 0),(356, 89, 'L\'intersection des deux tables', 0),
-(357, 90, 'Une table physique stockée sur le disque', 0),(358, 90, 'Une table virtuelle définie par une requête SELECT', 1),(359, 90, 'Une copie d\'une table existante', 0),(360, 90, 'Un index sur une table', 0),
-(361, 91, 'INTEGER', 0),(362, 91, 'DATE', 0),(363, 91, 'VARCHAR', 1),(364, 91, 'BOOLEAN', 0),
-(365, 92, 'Si X → Y et Y → Z, alors X → Z', 0),(366, 92, 'Si X contient Y, alors X → Y', 1),(367, 92, 'Si X → Y, alors XZ → Y', 0),(368, 92, 'Si X → Y et X → Z, alors X → YZ', 0),
-(369, 93, 'Si X contient Y, alors X → Y', 0),(370, 93, 'Si X → Y et X → Z, alors X → YZ', 1),(371, 93, 'Si X → Y, alors XZ → Y', 0),(372, 93, 'Si X → Y et Y → Z, alors X → Z', 0),
-(373, 94, '(0,N)', 0),(374, 94, '(0,1)', 0),(375, 94, '(1,1) ou (1,N) (minimum = 1)', 1),(376, 94, 'Aucune cardinalité ne traduit une obligation', 0),
-(377, 95, 'La requête est invalide', 0),(378, 95, 'Seule la première ligne est supprimée', 0),(379, 95, 'Toutes les lignes de la table DOC sont supprimées', 1),(380, 95, 'La table DOC est supprimée', 0),
-(381, 96, 'Oui, sans restriction', 0),(382, 96, 'Non, les fonctions d\'agrégat dans les conditions de filtrage sur les groupes s\'utilisent dans HAVING', 1),(383, 96, 'Oui, mais uniquement COUNT', 0),(384, 96, 'Oui, mais uniquement avec GROUP BY dans la même clause', 0),
-(385, 97, 'Supprime la table ABUS', 0),(386, 97, 'Supprime la colonne QTE de la table ABUS', 1),(387, 97, 'Modifie le type de QTE', 0),(388, 97, 'Ajoute une contrainte sur QTE', 0),
-(389, 98, 'Le diagramme EA (conceptuel)', 0),(390, 98, 'La traduction du MCD en tables relationnelles', 1),(391, 98, 'Le code SQL final', 0),(392, 98, 'Le modèle physique de stockage', 0),
-(393, 99, 'L\'intersection avec la liste', 0),(394, 99, 'L\'exclusion de la liste (inverse de IN)', 1),(395, 99, 'La négation de EXISTS', 0),(396, 99, 'Identique à IS NULL', 0),
-(397, 100, 'Uniquement la complétude relationnelle', 0),(398, 100, 'Le support de l\'objet dans les bases de données', 1),(399, 100, 'La suppression des jointures', 0),(400, 100, 'L\'intégration du modèle EA directement en SQL', 0);
-
--- ============================================================
--- Table : access
--- CORRECTION : réservé aux admins (FK + contrainte de rôle via trigger)
--- admin_user  → FK vers user (role = 'admin' vérifié par trigger)
--- admin_qcm   → représente la catégorie QCM accessible
--- ============================================================
-CREATE TABLE `access` (
-  `id_access`   INT(11) NOT NULL AUTO_INCREMENT,
-  `admin_user`  INT(11) NOT NULL COMMENT 'FK vers user.id_user (doit être admin)',
-  `admin_qcm`   INT(11) NOT NULL COMMENT 'FK vers categories.id_categorie',
-  `created_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id_access`),
-  UNIQUE KEY `uk_access` (`admin_user`, `admin_qcm`),
-  KEY `fk_access_user` (`admin_user`),
-  KEY `fk_access_categorie` (`admin_qcm`),
-  CONSTRAINT `fk_access_user`
-    FOREIGN KEY (`admin_user`) REFERENCES `user` (`id_user`)
-    ON UPDATE CASCADE ON DELETE CASCADE,
-  CONSTRAINT `fk_access_categorie`
-    FOREIGN KEY (`admin_qcm`) REFERENCES `categories` (`id_categorie`)
-    ON UPDATE CASCADE ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Trigger : empêche d'accorder un accès à un non-admin
-DELIMITER $$
-CREATE TRIGGER `trg_access_admin_only_insert`
-BEFORE INSERT ON `access`
-FOR EACH ROW
-BEGIN
-  DECLARE v_role VARCHAR(20);
-  SELECT `role` INTO v_role FROM `user` WHERE `id_user` = NEW.admin_user;
-  IF v_role <> 'admin' THEN
-    SIGNAL SQLSTATE '45000'
-      SET MESSAGE_TEXT = 'Seuls les utilisateurs avec le rôle admin peuvent avoir des entrées dans access.';
-  END IF;
-END$$
-
-CREATE TRIGGER `trg_access_admin_only_update`
-BEFORE UPDATE ON `access`
-FOR EACH ROW
-BEGIN
-  DECLARE v_role VARCHAR(20);
-  SELECT `role` INTO v_role FROM `user` WHERE `id_user` = NEW.admin_user;
-  IF v_role <> 'admin' THEN
-    SIGNAL SQLSTATE '45000'
-      SET MESSAGE_TEXT = 'Seuls les utilisateurs avec le rôle admin peuvent avoir des entrées dans access.';
-  END IF;
-END$$
-DELIMITER ;
-
--- ============================================================
--- Table : tentatives
--- CORRECTION : FK vers user, DATETIME au lieu de DATE,
---              score TINYINT UNSIGNED (0-100), nb_questions ajouté
--- ============================================================
-CREATE TABLE `tentatives` (
-  `id_tentative`   INT(11)          NOT NULL AUTO_INCREMENT,
-  `id_user`        INT(11)          NOT NULL,
-  `date_tentative` DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `score`          TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Score en pourcentage (0-100)',
-  `nb_questions`   TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Nombre de questions posées',
-  `nb_correctes`   TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Nombre de bonnes réponses',
-  `id_categorie`   INT(11)          DEFAULT NULL COMMENT 'Catégorie filtrée (NULL = toutes)',
-  PRIMARY KEY (`id_tentative`),
-  KEY `fk_tentatives_user` (`id_user`),
-  KEY `fk_tentatives_categorie` (`id_categorie`),
-  CONSTRAINT `fk_tentatives_user`
-    FOREIGN KEY (`id_user`) REFERENCES `user` (`id_user`)
-    ON UPDATE CASCADE ON DELETE CASCADE,
-  CONSTRAINT `fk_tentatives_categorie`
-    FOREIGN KEY (`id_categorie`) REFERENCES `categories` (`id_categorie`)
-    ON UPDATE CASCADE ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ============================================================
--- Table : historique_reponses  (NOUVELLE TABLE)
--- Enregistre la réponse donnée pour chaque question de chaque tentative
--- ============================================================
-CREATE TABLE `historique_reponses` (
-  `id_historique`   INT(11)     NOT NULL AUTO_INCREMENT,
-  `id_tentative`    INT(11)     NOT NULL,
-  `id_question`     INT(11)     NOT NULL,
-  `id_reponse_choisie` INT(11)  NOT NULL COMMENT 'Réponse sélectionnée par l\'étudiant',
-  `est_correcte`    TINYINT(1)  NOT NULL DEFAULT 0 COMMENT 'Snapshot au moment de la réponse',
-  `temps_reponse_s` SMALLINT UNSIGNED DEFAULT NULL COMMENT 'Temps de réponse en secondes',
-  PRIMARY KEY (`id_historique`),
-  UNIQUE KEY `uk_tentative_question` (`id_tentative`, `id_question`),
-  KEY `fk_hist_tentative` (`id_tentative`),
-  KEY `fk_hist_question` (`id_question`),
-  KEY `fk_hist_reponse` (`id_reponse_choisie`),
-  CONSTRAINT `fk_hist_tentative`
-    FOREIGN KEY (`id_tentative`) REFERENCES `tentatives` (`id_tentative`)
-    ON UPDATE CASCADE ON DELETE CASCADE,
-  CONSTRAINT `fk_hist_question`
-    FOREIGN KEY (`id_question`) REFERENCES `questions` (`id_question`)
-    ON UPDATE CASCADE ON DELETE CASCADE,
-  CONSTRAINT `fk_hist_reponse`
-    FOREIGN KEY (`id_reponse_choisie`) REFERENCES `reponses` (`id_reponse`)
-    ON UPDATE CASCADE ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ============================================================
--- Vue : v_qcm_correction  (inchangée, juste charset corrigé)
--- ============================================================
-CREATE OR REPLACE VIEW `v_qcm_correction` AS
-  SELECT
-    q.`id_question`,
-    c.`nom`        AS `categorie`,
-    q.`enonce`,
-    q.`difficulte`,
-    r.`texte`      AS `bonne_reponse`
-  FROM `questions`   q
-  JOIN `categories`  c ON q.`id_categorie` = c.`id_categorie`
-  JOIN `reponses`    r ON r.`id_question`  = q.`id_question`
-  WHERE r.`est_correcte` = 1
-  ORDER BY q.`id_question` ASC;
-
--- ============================================================
--- Vue : v_stats_utilisateur  (NOUVELLE VUE — résumé par étudiant)
--- ============================================================
-CREATE OR REPLACE VIEW `v_stats_utilisateur` AS
-  SELECT
-    u.`id_user`,
-    u.`nom`,
-    u.`prenom`,
-    u.`mail`,
-    COUNT(t.`id_tentative`)  AS `nb_tentatives`,
-    ROUND(AVG(t.`score`), 1) AS `score_moyen`,
-    MAX(t.`score`)           AS `meilleur_score`,
-    MAX(t.`date_tentative`)  AS `derniere_tentative`
-  FROM `user` u
-  LEFT JOIN `tentatives` t ON t.`id_user` = u.`id_user`
-  WHERE u.`role` = 'etudiant'
-  GROUP BY u.`id_user`, u.`nom`, u.`prenom`, u.`mail`;
-
--- ============================================================
--- Vue : v_historique_detail  (NOUVELLE VUE — détail par tentative)
--- ============================================================
-CREATE OR REPLACE VIEW `v_historique_detail` AS
-  SELECT
-    t.`id_tentative`,
-    t.`date_tentative`,
-    t.`score`,
-    u.`nom`         AS `nom_etudiant`,
-    u.`prenom`      AS `prenom_etudiant`,
-    cat.`nom`       AS `categorie`,
-    q.`enonce`,
-    q.`difficulte`,
-    r_choisie.`texte`      AS `reponse_donnee`,
-    r_correcte.`texte`     AS `bonne_reponse`,
-    h.`est_correcte`,
-    h.`temps_reponse_s`
-  FROM `historique_reponses` h
-  JOIN `tentatives`  t          ON h.`id_tentative`       = t.`id_tentative`
-  JOIN `user`        u          ON t.`id_user`             = u.`id_user`
-  JOIN `questions`   q          ON h.`id_question`         = q.`id_question`
-  JOIN `categories`  cat        ON q.`id_categorie`        = cat.`id_categorie`
-  JOIN `reponses`    r_choisie  ON h.`id_reponse_choisie`  = r_choisie.`id_reponse`
-  JOIN `reponses`    r_correcte ON r_correcte.`id_question`= q.`id_question`
-                               AND r_correcte.`est_correcte` = 1
-  ORDER BY t.`date_tentative` DESC, h.`id_question` ASC;
-
+  `idr` INT(3) NOT NULL AUTO_INCREMENT,
+  `idq` INT(3) NOT NULL,
+  `libeller` VARCHAR(255) NOT NULL,
+  `verite` TINYINT(1) NOT NULL,
+  PRIMARY KEY (`idr`),
+  KEY `idq` (`idq`),
+  CONSTRAINT `fk_reponses_questions` FOREIGN KEY (`idq`) REFERENCES `questions` (`idq`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+ 
+INSERT INTO `reponses` (`idr`, `idq`, `libeller`, `verite`) VALUES
+(1, 1, 'Oui', 0),
+(2, 1, 'Non', 1),
+(3, 1, 'Peut-etre', 0),
+(4, 1, 'Je ne sais pas', 0),
+(5, 2, 'Une variable qui reste au chaud chez toi', 0),
+(6, 2, 'Une variable venant du champs du voisin', 0),
+(7, 2, 'Une variable existant entre des accolades', 1),
+(8, 2, 'Ce n est pas une variable', 0),
+(9, 3, 'Bleue', 1),
+(10, 3, 'Rouge', 0),
+(11, 3, 'Jaune', 0),
+(12, 3, 'Vert', 0),
+(13, 4, '1', 0),
+(14, 4, '5', 0),
+(15, 4, '567', 0),
+(16, 4, '2', 1),
+(17, 5, 'etre humain', 1),
+(18, 5, 'ananas', 0),
+(19, 5, 'chat', 0),
+(20, 5, 'rat', 0),
+(21, 6, 'Le chat', 1),
+(22, 6, 'Le chien', 0),
+(23, 6, 'La giraffe', 0),
+(24, 6, 'Le ouistiti', 0),
+(25, 7, 'Shigeru Mihamoto', 0),
+(26, 7, 'Hideo Kojima', 1),
+(27, 7, 'Christophe Balestra', 0),
+(28, 7, 'David Cage', 0),
+(29, 8, 'Le seigneur des anneaux', 1),
+(30, 8, 'Inception', 0),
+(31, 8, 'Interstellar', 0),
+(32, 8, 'Star Wars', 0),
+(33, 9, 'Gold Roger', 0),
+(34, 9, 'Barbe Blanche', 0),
+(35, 9, 'Dragon', 1),
+(36, 9, 'Garp', 0),
+(37, 10, 'Shangai Dragons', 0),
+(38, 10, 'Paris Eternal', 0),
+(39, 10, 'Vancouver Titans', 0),
+(40, 10, 'San Francisco Shock', 1),
+(41, 11, 'Soldier 76', 0),
+(42, 11, 'Junkrat', 0),
+(43, 11, 'DVa', 1),
+(44, 11, 'RoadHog', 0),
+(45, 12, 'Sanjy', 0),
+(46, 12, 'Zoro', 1),
+(47, 12, 'Luffy', 0),
+(48, 12, 'Nami', 0),
+(49, 13, 'Sekiro', 1),
+(50, 13, 'BloodBorn', 0),
+(51, 13, 'Dark Souls 3', 0),
+(52, 13, 'Dark Souls 2', 0),
+(53, 14, 'Genji', 0),
+(54, 14, 'McCree', 0),
+(55, 14, 'Tracer', 1),
+(56, 14, 'DVa', 0),
+(57, 15, 'Your Name', 0),
+(58, 15, '5 centimetres par seconde', 0),
+(59, 15, 'Le garcon et la bete', 0),
+(60, 15, 'Les enfants du temps', 1),
+(61, 16, 'Dumbledor', 0),
+(62, 16, 'Gandalf', 1),
+(63, 16, 'Merlin', 0),
+(64, 16, 'Saroumane', 0),
+(65, 17, 'Les oeufs', 1),
+(66, 17, 'La pomme de terre', 0),
+(67, 17, 'Le jambon', 0),
+(68, 17, 'Le fromage', 0),
+(69, 18, 'Le vin rouge', 0),
+(70, 18, 'Le whisky', 0),
+(71, 18, 'Le vin blanc', 1),
+(72, 18, 'La vodka', 0),
+(73, 19, 'L', 0),
+(74, 19, 'Light Yagami', 1),
+(75, 19, 'Naruto', 0),
+(76, 19, 'Yoshi', 0),
+(77, 20, 'Rei', 0),
+(78, 20, 'Mario', 0),
+(79, 20, 'Yuu', 0),
+(80, 20, 'Sora', 1),
+(81, 21, 'Tolkien', 1),
+(82, 21, 'J K Rowling', 0),
+(83, 21, 'Victor Hugo', 0),
+(84, 21, 'Moliere', 0),
+(85, 22, 'Patrick l etoile de mer', 0),
+(86, 22, 'Bob l eponge', 1),
+(87, 22, 'Carlos', 0),
+(88, 22, 'Personne', 0),
+(89, 23, 'Les aigles de jais', 0),
+(90, 23, 'Les lions de saphir', 0),
+(91, 23, 'Les cerfs d or', 0),
+(92, 23, 'Les requins de rubis', 1),
+(93, 24, 'Dorothea', 0),
+(94, 24, 'Edelgard', 1),
+(95, 24, 'Dimitri', 0),
+(96, 24, 'Claude', 0),
+(97, 25, 'Patrick', 1),
+(98, 25, 'Mr Crabe', 0),
+(99, 25, 'Plankton', 0),
+(100, 25, 'Carlos', 0),
+(101, 26, 'Enter the gungeon', 0),
+(102, 26, 'The binding of Isaac', 0),
+(103, 26, 'Zelda Breath of the wild', 1),
+(104, 26, 'Zelda Links awakening', 0),
+(105, 27, 'Goat simulator', 0),
+(106, 27, 'Koala Homecoming', 1),
+(107, 27, 'Shark Evolution', 0),
+(108, 27, 'Goose game', 0),
+(109, 28, 'Chips simulator', 1),
+(110, 28, 'Euro Truck simulator', 0),
+(111, 28, 'Farming simulator', 0),
+(112, 28, 'Potato simulator', 0),
+(113, 29, 'Hyoga', 0),
+(114, 29, 'Yuzuriha', 0),
+(115, 29, 'Taiju', 0),
+(116, 29, 'Senku', 1),
+(117, 30, 'Soon', 0),
+(118, 30, 'BenBest', 0),
+(119, 30, 'Sinatraa', 1),
+(120, 30, 'Kruise', 0),
+(121, 31, 'The binding of Isaac', 0),
+(122, 31, 'Zelda breath of the wild', 1),
+(123, 31, 'Enter the gungeon', 0),
+(124, 31, 'Risk of Rain', 0),
+(125, 32, '4', 0),
+(126, 32, '5', 0),
+(127, 32, '6', 0),
+(128, 32, '7', 1),
+(129, 33, 'La switch', 0),
+(130, 33, 'La playstation 4', 0),
+(131, 33, 'La Xbox One', 0),
+(132, 33, 'La Wii U', 1),
+(133, 34, 'Jamais. On les manges comme ca.', 0),
+(134, 34, 'Lorsque l eau fait des bulles', 1),
+(135, 34, 'Quand on commence a faire chauffer l eau', 0),
+(136, 34, 'Lorsque l eau est entierement evaporee', 0),
+(137, 35, 'Le chien', 1),
+(138, 35, 'Les autres hommes', 0),
+(139, 35, 'Le chat', 0),
+(140, 35, 'La giraffe', 0),
+(141, 36, '7', 0),
+(142, 36, '8', 0),
+(143, 36, '56', 1),
+(144, 36, '65', 0),
+(145, 37, 'Rick et Morty', 0),
+(146, 37, 'Adventure Time', 1),
+(147, 37, 'Bob l eponge', 0),
+(148, 37, 'Dora', 0),
+(149, 38, 'La poire', 0),
+(150, 38, 'Le raisin', 0),
+(151, 38, 'La banane', 0),
+(152, 38, 'La pomme', 1),
+(153, 39, 'La Haute Loire', 1),
+(154, 39, 'Les Ardennes', 0),
+(155, 39, 'Les Bouches du Rhone', 0),
+(156, 39, 'Le Calvados', 0),
+(157, 40, 'La reponse D', 0),
+(158, 40, 'La couleur bleue', 0),
+(159, 40, 'Les pommes de terres', 0),
+(160, 40, '42', 1),
+(161, 41, '[1, 2, 3, 4]', 1),
+(162, 41, '[4, 3, 2, 1]', 0),
+(163, 41, '[3, 1, 4, 2]', 0),
+(164, 41, '[2, 1, 4, 3]', 0),
+(165, 42, 'Recherche dichotomique', 1),
+(166, 42, 'Recherche lineaire', 0),
+(167, 42, 'Recherche par hachage', 0),
+(168, 42, 'Recherche sequentielle', 0),
+(169, 43, 'Une fonction qui s appelle elle-meme', 1),
+(170, 43, 'Une boucle infinie', 0),
+(171, 43, 'Une variable globale', 0),
+(172, 43, 'Une fonction sans parametre', 0),
+(173, 44, 'Algorithme de Dijkstra', 1),
+(174, 44, 'Algorithme de tri rapide', 0),
+(175, 44, 'Algorithme de Newton', 0),
+(176, 44, 'Algorithme de Fibonacci', 0),
+(177, 45, 'O(n log n)', 1),
+(178, 45, 'O(n)', 0),
+(179, 45, 'O(n^2)', 0),
+(180, 45, 'O(log n)', 0),
+(181, 46, 'Algorithme de Huffman', 1),
+(182, 46, 'Algorithme de Dijkstra', 0),
+(183, 46, 'Algorithme de tri rapide', 0),
+(184, 46, 'Algorithme A*', 0),
+(185, 47, 'Generateur congruentiel lineaire', 1),
+(186, 47, 'Algorithme de Dijkstra', 0),
+(187, 47, 'Algorithme de Huffman', 0),
+(188, 47, 'Recherche dichotomique', 0),
+(189, 48, 'Tri a bulles', 1),
+(190, 48, 'Tri rapide', 0),
+(191, 48, 'Tri fusion', 0),
+(192, 48, 'Tri par tas', 0),
+(193, 49, 'Algorithme du plus proche voisin', 1),
+(194, 49, 'Algorithme de Dijkstra', 0),
+(195, 49, 'Tri rapide', 0),
+(196, 49, 'Recherche dichotomique', 0),
+(197, 50, 'Algorithme d Euclide', 1),
+(198, 50, 'Algorithme de Dijkstra', 0),
+(199, 50, 'Tri rapide', 0),
+(200, 50, 'Algorithme de Huffman', 0),
+(201, 51, 'SMTP', 1),
+(202, 51, 'HTTP', 0),
+(203, 51, 'FTP', 0),
+(204, 51, 'DNS', 0),
+(205, 52, 'Traduire les noms de domaine en adresses IP', 1),
+(206, 52, 'Transferer des fichiers', 0),
+(207, 52, 'Securiser les communications', 0),
+(208, 52, 'Envoyer des e-mails', 0),
+(209, 53, 'FTP', 1),
+(210, 53, 'HTTP', 0),
+(211, 53, 'SMTP', 0),
+(212, 53, 'DNS', 0),
+(213, 54, 'Diriger les paquets entre plusieurs reseaux', 1),
+(214, 54, 'Filtrer le trafic', 0),
+(215, 54, 'Stocker des donnees', 0),
+(216, 54, 'Chiffrer les communications', 0),
+(217, 55, 'DHCP', 1),
+(218, 55, 'DNS', 0),
+(219, 55, 'HTTP', 0),
+(220, 55, 'FTP', 0),
+(221, 56, 'Filtrer le trafic entrant et sortant', 1),
+(222, 56, 'Attribuer des adresses IP', 0),
+(223, 56, 'Traduire des noms de domaine', 0),
+(224, 56, 'Transferer des fichiers', 0),
+(225, 57, 'HTTPS', 1),
+(226, 57, 'HTTP', 0),
+(227, 57, 'FTP', 0),
+(228, 57, 'SMTP', 0),
+(229, 58, 'Relier plusieurs appareils sur un meme reseau local', 1),
+(230, 58, 'Filtrer le trafic Internet', 0),
+(231, 58, 'Attribuer des adresses IP', 0),
+(232, 58, 'Chiffrer les communications', 0),
+(233, 59, 'RS-232', 1),
+(234, 59, 'HTTP', 0),
+(235, 59, 'FTP', 0),
+(236, 59, 'DNS', 0),
+(237, 60, 'Permettre aux appareils de se connecter en Wi-Fi', 1),
+(238, 60, 'Filtrer le trafic', 0),
+(239, 60, 'Attribuer des adresses IP fixes', 0),
+(240, 60, 'Chiffrer les donnees', 0),
+(241, 61, 'SQL', 1),
+(242, 61, 'HTML', 0),
+(243, 61, 'CSS', 0),
+(244, 61, 'PHP', 0),
+(245, 62, 'Identifier de maniere unique chaque ligne d une table', 1),
+(246, 62, 'Lier deux tables entre elles', 0),
+(247, 62, 'Stocker des donnees temporaires', 0),
+(248, 62, 'Accelerer les recherches', 0),
+(249, 63, 'Lier une table a une autre table', 1),
+(250, 63, 'Identifier une ligne de maniere unique', 0),
+(251, 63, 'Stocker des donnees temporaires', 0),
+(252, 63, 'Accelerer les recherches', 0),
+(253, 64, 'Organiser les donnees pour eviter la redondance', 1),
+(254, 64, 'Chiffrer les donnees', 0),
+(255, 64, 'Accelerer les requetes', 0),
+(256, 64, 'Stocker des sauvegardes', 0),
+(257, 65, 'LEFT JOIN', 1),
+(258, 65, 'INNER JOIN', 0),
+(259, 65, 'RIGHT JOIN', 0),
+(260, 65, 'FULL JOIN', 0),
+(261, 66, 'Accelerer les recherches dans une table', 1),
+(262, 66, 'Stocker des donnees', 0),
+(263, 66, 'Lier deux tables', 0),
+(264, 66, 'Chiffrer les donnees', 0),
+(265, 67, 'DDL (Data Definition Language)', 1),
+(266, 67, 'DML (Data Manipulation Language)', 0),
+(267, 67, 'HTML', 0),
+(268, 67, 'CSS', 0),
+(269, 68, 'Afficher le resultat d une requete comme une table virtuelle', 1),
+(270, 68, 'Stocker des donnees physiquement', 0),
+(271, 68, 'Lier deux tables', 0),
+(272, 68, 'Chiffrer des donnees', 0),
+(273, 69, 'Base de donnees NoSQL', 1),
+(274, 69, 'Base de donnees relationnelle', 0),
+(275, 69, 'Base de donnees hierarchique', 0),
+(276, 69, 'Base de donnees orientee objet', 0),
+(277, 70, 'Garantir que plusieurs operations sont executees de maniere atomique', 1),
+(278, 70, 'Stocker des donnees temporaires', 0),
+(279, 70, 'Lier deux tables entre elles', 0),
+(280, 70, 'Identifier de maniere unique chaque ligne d une table', 0),
+(281, 71, 'Detecter et supprimer les logiciels malveillants', 1),
+(282, 71, 'Accelerer les performances de l ordinateur', 0),
+(283, 71, 'Stocker des donnees', 0),
+(284, 71, 'Resoudre des noms de domaine', 0),
+(285, 72, 'HTTPS', 1),
+(286, 72, 'HTTP', 0),
+(287, 72, 'FTP', 0),
+(288, 72, 'SMTP', 0),
+(289, 73, 'Chiffrer les communications entre un client et un serveur', 1),
+(290, 73, 'Accelerer les communications', 0),
+(291, 73, 'Stocker des donnees', 0),
+(292, 73, 'Resoudre des noms de domaine', 0),
+(293, 74, 'DDoS', 1),
+(294, 74, 'Phishing', 0),
+(295, 74, 'SQL Injection', 0),
+(296, 74, 'Cross-Site Scripting (XSS)', 0),
+(297, 75, 'Creer un reseau prive securise sur un reseau public', 1),
+(298, 75, 'Accelerer les communications', 0),
+(299, 75, 'Stocker des donnees', 0),
+(300, 75, 'Resoudre des noms de domaine', 0),
+(301, 76, 'Chiffrement symetrique', 1),
+(302, 76, 'Chiffrement asymetrique', 0),
+(303, 76, 'Chiffrement par bloc', 0),
+(304, 76, 'Chiffrement par flux', 0),
+(305, 77, 'Filtrer le trafic HTTP', 1),
+(306, 77, 'Stocker des donnees', 0),
+(307, 77, 'Resoudre des noms de domaine', 0),
+(308, 77, 'Accelerer les communications', 0),
+(309, 78, 'Exploit', 1),
+(310, 78, 'Phishing', 0),
+(311, 78, 'DDoS', 0),
+(312, 78, 'SQL Injection', 0),
+(313, 79, 'Stocker et gerer de maniere securisee les mots de passe', 1),
+(314, 79, 'Accelerer les communications', 0),
+(315, 79, 'Resoudre des noms de domaine', 0),
+(316, 79, 'Filtrer le trafic reseau', 0),
+(317, 80, 'Chiffrement SSL/TLS', 1),
+(318, 80, 'Chiffrement asymetrique', 0),
+(319, 80, 'Chiffrement symetrique', 0),
+(320, 80, 'Chiffrement RSA', 0),
+(321, 81, 'Connecter et faire communiquer tous les composants de l ordinateur', 1),
+(322, 81, 'Stocker des donnees', 0),
+(323, 81, 'Executer des instructions', 0),
+(324, 81, 'Afficher des images', 0),
+(325, 82, 'Disque dur (HDD/SSD)', 1),
+(326, 82, 'RAM', 0),
+(327, 82, 'Processeur (CPU)', 0),
+(328, 82, 'Carte graphique (GPU)', 0),
+(329, 83, 'Executer des instructions et effectuer des calculs', 1),
+(330, 83, 'Stocker des donnees', 0),
+(331, 83, 'Afficher des images', 0),
+(332, 83, 'Connecter des peripheriques', 0),
+(333, 84, 'Commutateur (switch)', 1),
+(334, 84, 'Carte mere', 0),
+(335, 84, 'Routeur', 0),
+(336, 84, 'Carte graphique', 0),
+(337, 85, 'Stocker temporairement les donnees en cours de traitement', 1),
+(338, 85, 'Stocker des donnees de maniere permanente', 0),
+(339, 85, 'Executer des instructions', 0),
+(340, 85, 'Afficher des images', 0),
+(341, 86, 'Carte Ethernet', 1),
+(342, 86, 'Carte Wi-Fi', 0),
+(343, 86, 'Carte graphique', 0),
+(344, 86, 'Carte mere', 0),
+(345, 87, 'Afficher des images et des videos', 1),
+(346, 87, 'Executer des instructions', 0),
+(347, 87, 'Stocker des donnees', 0),
+(348, 87, 'Connecter des peripheriques', 0),
+(349, 88, 'RAM', 1),
+(350, 88, 'Disque dur', 0),
+(351, 88, 'Processeur', 0),
+(352, 88, 'Carte graphique', 0),
+(353, 89, 'Stocker des donnees de maniere permanente', 1),
+(354, 89, 'Executer des instructions', 0),
+(355, 89, 'Afficher des images', 0),
+(356, 89, 'Connecter des peripheriques', 0),
+(357, 90, 'Carte Wi-Fi', 1),
+(358, 90, 'Carte Ethernet', 0),
+(359, 90, 'Carte graphique', 0),
+(360, 90, 'Carte mere', 0),
+(361, 91, 'HTML', 1),
+(362, 91, 'CSS', 0),
+(363, 91, 'JavaScript', 0),
+(364, 91, 'Python', 0),
+(365, 92, 'CSS', 1),
+(366, 92, 'HTML', 0),
+(367, 92, 'JavaScript', 0),
+(368, 92, 'PHP', 0),
+(369, 93, 'JavaScript', 1),
+(370, 93, 'HTML', 0),
+(371, 93, 'CSS', 0),
+(372, 93, 'SQL', 0),
+(373, 94, 'Creer des interfaces utilisateur dynamiques', 1),
+(374, 94, 'Stocker des donnees', 0),
+(375, 94, 'Executer des instructions', 0),
+(376, 94, 'Afficher des images', 0),
+(377, 95, 'HTTP', 1),
+(378, 95, 'FTP', 0),
+(379, 95, 'SMTP', 0),
+(380, 95, 'DNS', 0),
+(381, 96, 'Heberger et servir des pages web', 1),
+(382, 96, 'Stocker des donnees', 0),
+(383, 96, 'Executer des instructions', 0),
+(384, 96, 'Afficher des images', 0),
+(385, 97, 'PHP', 1),
+(386, 97, 'HTML', 0),
+(387, 97, 'CSS', 0),
+(388, 97, 'JavaScript', 0),
+(389, 98, 'Permettre la communication entre differentes applications', 1),
+(390, 98, 'Stocker des donnees', 0),
+(391, 98, 'Executer des instructions', 0),
+(392, 98, 'Afficher des images', 0),
+(393, 99, 'PHP', 1),
+(394, 99, 'HTML', 0),
+(395, 99, 'CSS', 0),
+(396, 99, 'JavaScript', 0),
+(397, 100, 'Faciliter la creation et la gestion de sites web', 1),
+(398, 100, 'Stocker des donnees', 0),
+(399, 100, 'Executer des instructions', 0),
+(400, 100, 'Afficher des images', 0);
+ 
+-- --------------------------------------------------------
+-- Table `resultats`
+-- une ligne = une tentative de QCM faite par un utilisateur
+-- --------------------------------------------------------
+ 
+DROP TABLE IF EXISTS `resultats`;
+CREATE TABLE `resultats` (
+  `idqcm` INT(11) NOT NULL AUTO_INCREMENT,
+  `idu` INT(11) NOT NULL,
+  `note` INT(11) NOT NULL,        -- note sur 20
+  `date` DATETIME NOT NULL,
+  PRIMARY KEY (`idqcm`),
+  KEY `idu` (`idu`),
+  CONSTRAINT `fk_resultats_users` FOREIGN KEY (`idu`) REFERENCES `users` (`idu`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+ 
+INSERT INTO `resultats` (`idqcm`, `idu`, `note`, `date`) VALUES
+(1, 2, 2, '2026-02-12 14:35:26'),
+(2, 1, 12, '2026-02-12 14:36:34'),
+(3, 2, 10, '2026-02-16 13:13:16'),
+(4, 2, 0, '2026-02-16 23:58:55'),
+(5, 2, 0, '2026-02-16 23:58:58');
+ 
+-- --------------------------------------------------------
+-- AUTO_INCREMENT (pour continuer la numerotation apres import)
+-- --------------------------------------------------------
+ 
+ALTER TABLE `users` MODIFY `idu` INT(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=3;
+ALTER TABLE `questions` MODIFY `idq` INT(3) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=101;
+ALTER TABLE `reponses` MODIFY `idr` INT(3) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=401;
+ALTER TABLE `resultats` MODIFY `idqcm` INT(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=6;
+ 
 COMMIT;
+ 
