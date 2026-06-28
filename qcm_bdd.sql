@@ -5,20 +5,20 @@
 -- A importer directement dans phpMyAdmin
 -- (onglet "Importer" -> choisir ce fichier -> Executer)
 -- ============================================
- 
+
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
 START TRANSACTION;
 SET time_zone = "+00:00";
- 
+
 -- creation de la base si elle n'existe pas
 CREATE DATABASE IF NOT EXISTS `qcm` DEFAULT CHARACTER SET utf8;
 USE `qcm`;
- 
+
 -- --------------------------------------------------------
 -- Table `users`
 -- contient les comptes (utilisateur normal + admin)
 -- --------------------------------------------------------
- 
+
 DROP TABLE IF EXISTS `users`;
 CREATE TABLE `users` (
   `idu` INT(11) NOT NULL AUTO_INCREMENT,
@@ -32,26 +32,26 @@ CREATE TABLE `users` (
   PRIMARY KEY (`idu`),
   UNIQUE KEY `mail` (`mail`)          -- empeche deux comptes avec le meme email
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
- 
+
 -- on recree les 2 comptes du depart, mais avec mot de passe hashe
 -- elise / mdp = "elise"   -> hash genere avec password_hash("elise", PASSWORD_DEFAULT)
 -- fred  / mdp = "fred"    -> hash genere avec password_hash("fred", PASSWORD_DEFAULT)
 INSERT INTO `users` (`idu`, `nom`, `prenom`, `mail`, `mdp`, `role`, `bloque`, `photo`) VALUES
 (1, 'Leroy', 'Elise', 'elise@gmail.com', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 1, 0, 'images/Leroy.jpeg'),
 (2, 'Guez', 'Frederic', 'fred@gmail.com', '$2y$10$wH8/2ZQ8r93U6KZtKPMvT.WeRX9Bp4uZyTHwL.zlVXpoMqHmTOVnq', 2, 0, 'images/Guez.jpeg');
- 
+
 -- --------------------------------------------------------
 -- Table `questions`
 -- --------------------------------------------------------
- 
+
 DROP TABLE IF EXISTS `questions`;
 CREATE TABLE `questions` (
   `idq` INT(3) NOT NULL AUTO_INCREMENT,
   `libelleQ` VARCHAR(255) NOT NULL,
   `niveau` INT(11) NOT NULL,
   PRIMARY KEY (`idq`)
-) ENGINE=MyISAM DEFAULT CHARSET=utf8;
- 
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
 INSERT INTO `questions` (`idq`, `libelleQ`, `niveau`) VALUES
 (1, 'Vas-tu avoir la moyenne ?', 1),
 (2, 'Qu est-ce qu une variable locale ?', 0),
@@ -153,12 +153,12 @@ INSERT INTO `questions` (`idq`, `libelleQ`, `niveau`) VALUES
 (98, 'Quel est le role d une API dans le developpement web ?', 1),
 (99, 'Quel est le langage utilise pour creer des pages web dynamiques cote serveur ?', 1),
 (100, 'Quel est le role d un CMS comme WordPress ?', 1);
- 
+
 -- --------------------------------------------------------
 -- Table `reponses`
 -- 4 reponses par question, une seule a verite=1
 -- --------------------------------------------------------
- 
+
 DROP TABLE IF EXISTS `reponses`;
 CREATE TABLE `reponses` (
   `idr` INT(3) NOT NULL AUTO_INCREMENT,
@@ -169,7 +169,7 @@ CREATE TABLE `reponses` (
   KEY `idq` (`idq`),
   CONSTRAINT `fk_reponses_questions` FOREIGN KEY (`idq`) REFERENCES `questions` (`idq`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
- 
+
 INSERT INTO `reponses` (`idr`, `idq`, `libeller`, `verite`) VALUES
 (1, 1, 'Oui', 0),
 (2, 1, 'Non', 1),
@@ -571,12 +571,12 @@ INSERT INTO `reponses` (`idr`, `idq`, `libeller`, `verite`) VALUES
 (398, 100, 'Stocker des donnees', 0),
 (399, 100, 'Executer des instructions', 0),
 (400, 100, 'Afficher des images', 0);
- 
+
 -- --------------------------------------------------------
 -- Table `resultats`
 -- une ligne = une tentative de QCM faite par un utilisateur
 -- --------------------------------------------------------
- 
+
 DROP TABLE IF EXISTS `resultats`;
 CREATE TABLE `resultats` (
   `idqcm` INT(11) NOT NULL AUTO_INCREMENT,
@@ -587,22 +587,21 @@ CREATE TABLE `resultats` (
   KEY `idu` (`idu`),
   CONSTRAINT `fk_resultats_users` FOREIGN KEY (`idu`) REFERENCES `users` (`idu`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
- 
+
 INSERT INTO `resultats` (`idqcm`, `idu`, `note`, `date`) VALUES
 (1, 2, 2, '2026-02-12 14:35:26'),
 (2, 1, 12, '2026-02-12 14:36:34'),
 (3, 2, 10, '2026-02-16 13:13:16'),
 (4, 2, 0, '2026-02-16 23:58:55'),
 (5, 2, 0, '2026-02-16 23:58:58');
- 
+
 -- --------------------------------------------------------
 -- AUTO_INCREMENT (pour continuer la numerotation apres import)
 -- --------------------------------------------------------
- 
+
 ALTER TABLE `users` MODIFY `idu` INT(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=3;
 ALTER TABLE `questions` MODIFY `idq` INT(3) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=101;
 ALTER TABLE `reponses` MODIFY `idr` INT(3) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=401;
 ALTER TABLE `resultats` MODIFY `idqcm` INT(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=6;
- 
+
 COMMIT;
- 
